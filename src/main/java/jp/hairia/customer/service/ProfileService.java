@@ -5,7 +5,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import jp.hairia.common.config.CurrentUser;
 import jp.hairia.common.config.Tokens;
 import jp.hairia.common.exception.ApiException;
-import jp.hairia.questionnaire.service.QuestionnaireService;
 import jp.hairia.system.service.AuditService;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -25,20 +24,24 @@ public class ProfileService {
     private NotificationService notify;
 
     private final JdbcTemplate jdbc;
-    private final QuestionnaireService questionnaires;
     private final AuditService audit;
 
-    public ProfileService(JdbcTemplate jdbc, QuestionnaireService questionnaires, AuditService audit) {
+    public ProfileService(JdbcTemplate jdbc, AuditService audit) {
         this.jdbc = jdbc;
-        this.questionnaires = questionnaires;
         this.audit = audit;
     }
 
     public Map<String, Object> me(CurrentUser u) {
+        if (u.isSalon()) {
+            return jdbc.queryForMap("""
+                    select s.salon_id as id, 'SALON'::text as role, s.salon_name as n, coalesce(s.address, '') as addr,
+                           coalesce(s.phone_number, '') as tel, coalesce(s.avatar_uri, '') as av
+                    from salons s where s.owner_user_id = ?""", u.userId());
+        }
         if (u.isHairdresser()) {
             return jdbc.queryForMap("""
                     select h.hairdresser_id as id, 'STYLIST'::text as role, h.display_name as n, coalesce(h.gender, '') as g,
-                           coalesce(s.salon_name, '') as shop, coalesce(h.avatar_uri, '') as av
+                           coalesce(s.salon_name, '') as shop, coalesce(h.avatar_uri, '') as av, h.salon_id as "salonId"
                     from hairdressers h left join salons s on s.salon_id = h.salon_id where h.user_id = ?""", u.userId());
         }
         return jdbc.queryForMap("""
@@ -53,15 +56,25 @@ public class ProfileService {
         if (av != null && !av.isEmpty()) {
             imageUri(av, 700_000);
         }
+        if (u.isSalon()) {
+            jdbc.update("""
+                    update salons set salon_name = coalesce(nullif(?::text, ''), salon_name), address = coalesce(?::text, address),
+                           phone_number = coalesce(?::text, phone_number), avatar_uri = coalesce(?::text, avatar_uri), updated_at = now()
+                    where salon_id = ?""", opt(b, "name"), opt(b, "addr"), opt(b, "tel"), av, u.profileId());
+            return;
+        }
         if (u.isHairdresser()) {
             jdbc.update("""
                     update hairdressers set display_name = coalesce(nullif(?::text, ''), display_name),
                            gender = coalesce(?::text, gender), avatar_uri = coalesce(?::text, avatar_uri)
                     where hairdresser_id = ?""", opt(b, "name"), opt(b, "gender"), av, u.profileId());
-            String shop = opt(b, "shop");
-            if (shop != null && !shop.isBlank()) {
-                jdbc.update("update salons set salon_name = ? where salon_id = (select salon_id from hairdressers where hairdresser_id = ?)",
-                        shop.trim(), u.profileId());
+            if (b.containsKey("salonId")) {
+                Long sid = b.get("salonId") instanceof Number n ? n.longValue() : null;
+                Integer found = sid == null ? 1 : jdbc.queryForObject("select count(*) from salons where salon_id = ?", Integer.class, sid);
+                if (found == null || found == 0) {
+                    throw new ApiException(HttpStatus.BAD_REQUEST, "店舗が見つかりません");
+                }
+                jdbc.update("update hairdressers set salon_id = ? where hairdresser_id = ?", sid, u.profileId());
             }
         } else {
             jdbc.update("""
@@ -82,7 +95,6 @@ public class ProfileService {
         List<Map<String, Object>> rows = u.isHairdresser()
                 ? jdbc.queryForList(sql + " where c.customer_id in (select customer_id from customer_links where hairdresser_id = ? and link_status = 'ACTIVE') order by c.customer_id", u.profileId())
                 : jdbc.queryForList(sql + " where c.customer_id = ?", u.profileId());
-        rows.forEach(m -> m.put("sv", questionnaires.latest(((Number) m.get("id")).longValue())));
         return rows;
     }
 
@@ -90,7 +102,7 @@ public class ProfileService {
     public List<Map<String, Object>> hairdressers(CurrentUser u) {
         String sql = """
                 select h.hairdresser_id as id, h.display_name as n, coalesce(s.salon_name, '') as shop,
-                       coalesce(h.gender, '') as g, coalesce(h.avatar_uri, '') as av
+                       coalesce(h.gender, '') as g, coalesce(h.avatar_uri, '') as av, h.salon_id as "salonId"
                 from hairdressers h left join salons s on s.salon_id = h.salon_id """;
         return u.isHairdresser()
                 ? jdbc.queryForList(sql + " where h.hairdresser_id = ?", u.profileId())

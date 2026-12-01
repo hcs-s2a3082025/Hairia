@@ -1,0 +1,24 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Hairia: bootRun",
+			"type": "shell",
+			"command": ".\\gradlew.bat",
+			"args": [
+				"bootRun"
+			],
+			"isBackground": true,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Hairia: bootRun 5433",
+			"type": "shell",
+			"command": "& .\\gradlew.bat bootRun",
+			"isBackground": true,
+			"problemMatcher": [],
+			"group": "build"
+		}
+	]
+}

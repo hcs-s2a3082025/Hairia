@@ -5,4 +5,9 @@ public record CurrentUser(long userId, String type, long profileId) {
     public boolean isHairdresser() {
         return "HAIRDRESSER".equals(type);
     }
+
+    /** 店舗アカウント。profileId は salon_id。 */
+    public boolean isSalon() {
+        return "SALON".equals(type);
+    }
 }

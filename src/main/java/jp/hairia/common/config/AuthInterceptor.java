@@ -19,16 +19,25 @@ public class AuthInterceptor implements HandlerInterceptor {
         String h = req.getHeader("Authorization");
         if (h != null && h.startsWith("Bearer ")) {
             var rows = jdbc.query("""
-                    select u.user_id, u.user_type, coalesce(hd.hairdresser_id, c.customer_id) as profile_id
+                    select u.user_id, u.user_type, coalesce(hd.hairdresser_id, c.customer_id, so.salon_id) as profile_id
                     from auth_sessions s
                     join users u on u.user_id = s.user_id
                     left join hairdressers hd on hd.user_id = u.user_id
                     left join customers c on c.user_id = u.user_id
+                    left join salons so on so.owner_user_id = u.user_id
                     where s.token_hash = ? and s.expires_at > now() and u.account_status = 'ACTIVE'
                     """, (rs, i) -> new CurrentUser(rs.getLong(1), rs.getString(2), rs.getLong(3)),
                     Tokens.sha256(h.substring(7)));
             if (!rows.isEmpty()) {
-                req.setAttribute("me", rows.get(0));
+                CurrentUser me = rows.get(0);
+                String path = req.getRequestURI();
+                if (me.isSalon() && !(path.equals("/api/me") || path.startsWith("/api/salon"))) {
+                    res.setStatus(403);
+                    res.setContentType("application/json;charset=UTF-8");
+                    res.getWriter().write("{\"message\":\"店舗アカウントでは利用できません\"}");
+                    return false;
+                }
+                req.setAttribute("me", me);
                 return true;
             }
         }

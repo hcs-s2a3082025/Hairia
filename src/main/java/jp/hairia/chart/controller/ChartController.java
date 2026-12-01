@@ -40,4 +40,9 @@ public class ChartController {
     public void share(@RequestAttribute("me") CurrentUser me, @PathVariable long id) {
         service.share(me, id);
     }
+
+    @PutMapping("/{id}/mixtures")
+    public void mixtures(@RequestAttribute("me") CurrentUser me, @PathVariable long id, @RequestBody List<Map<String, Object>> items) {
+        service.saveMixtures(me, id, items);
+    }
 }

@@ -93,10 +93,11 @@ Composeの既定パスワード（`hairia_dev`）はローカル開発専用で�
 
 | 種別 | メール | パスワード |
 |---|---|---|
+| 店舗 | salon@hairia.test（salon2 / salon3 もあり） | password123 |
 | 美容師 | stylist@hairia.test（stylist2 / stylist3 もあり） | password123 |
 | お客様 | customer@hairia.test（customer2 / customer3 もあり） | password123 |
 
-お客様は画面から新規登録できます。美容師アカウントは店舗側でDBに発行します。
+お客様は画面から新規登録できます。美容師アカウントは、店舗アカウントでログインして「美容師アカウントを追加」から発行します。
 ### QRコード連携
 - 美容師: ホームの「QRコード」で、連携用のQRと8文字のコード（10分・1回限り）が表示されます。
 - お客様: マイページの「QRコードを読み取る」でカメラ読み取り（または画像から読み取り）、またはコード入力で連携されます。
@@ -116,7 +117,8 @@ Composeの既定パスワード（`hairia_dev`）はローカル開発専用で�
 | カルテ | `GET/POST /api/charts` `PUT /api/charts/{id}` `POST /api/charts/{id}/advance` `/share` |
 | チャット | `GET/POST /api/chat/messages` `POST /api/chat/read` |
 | 予約 | `GET/POST /api/reservations` `POST /api/reservations/{id}/cancel` |
-| アンケート | `POST /api/questionnaires/answers` |
+| カラー剤 | `GET/POST /api/products`（製品マスタ）`PUT /api/charts/{id}/mixtures`（カルテの使用薬剤。確定前のみ） |
+| 店舗 | `GET /api/salons`（所属店舗の選択肢）`GET/POST /api/salon/stylists` `POST /api/salon/stylists/{id}/remove`（店舗アカウント） |
 | 操作履歴 | `GET /api/audit`（美容師） |
 | 通知 | `GET /api/notifications` `POST /api/notifications/read` |
 | パスワード再設定 | `POST /api/auth/password-reset/request` `confirm` |
@@ -127,12 +129,16 @@ Composeの既定パスワード（`hairia_dev`）はローカル開発専用で�
 AI分析は現在ルールベース（`model_version = rule-v1`）で、`CounselingService` に閉じています。
 
 ## 注意事項
-- DBマイグレーションは V1（既存）→ V2（拡張）→ V3（パスワード再設定）。デモデータ適用済みのDBに後から V3 を適用できるよう
+- DBマイグレーションは V1（既存）→ V2（拡張）→ V3（パスワード再設定）→ V4（店舗アカウント・カラー剤の初期データ）。デモ用は db/demo（V1000, V1001）。デモデータ適用済みのDBに後から V3 を適用できるよう
   `spring.flyway.out-of-order=true` を設定しています。
 - パスワード再設定は **メール送信が未実装** です。`demo` プロファイルでは画面にリンクを表示し、それ以外ではサーバーログにトークンを出力します。
   本番では SMTP 等のメール送信を実装してください。
 - 画像（アイコン・チャット写真）は `data:image/(jpeg|png|gif|webp);base64,...` のみ受け付けます（サーバー側で検証）。
 - サーバーから受け取った文字列は画面側でHTMLとして解釈されないよう無害化しています。
+
+- 店舗アカウント（`user_type = SALON`）は店舗の管理画面のみ利用でき、お客様・カルテ・チャットのAPIには入れません。
+- 美容師の所属店舗は、店舗アカウントに登録された店舗から本人が選びます（承認フローは未実装）。
+- 事前アンケートは廃止しました（旧 `questionnaires` テーブルはDBに残っています）。
 
 ## 未実装・今後
 シミュレーション画像生成、似合う髪色診断、メール/プッシュ通知、薬剤の構造化（`product_mixtures`）、

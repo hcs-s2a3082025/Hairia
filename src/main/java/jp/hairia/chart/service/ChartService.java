@@ -11,11 +11,15 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import static jp.hairia.common.validation.Body.id;
+import static jp.hairia.common.validation.Body.num;
 import static jp.hairia.common.validation.Body.str;
 
 /** カルテ。状態: 下書き→施術予定→施術実施中→確定→共有済み（画面の st = 0〜4）。 */
@@ -45,7 +49,7 @@ public class ChartService {
     }
 
     /** お客様には共有済みのカルテのみ返し、美容師メモは返さない。 */
-    public List<Map<String, Object>> list(CurrentUser u) {
+    private List<Map<String, Object>> rawList(CurrentUser u) {
         return u.isHairdresser()
                 ? jdbc.queryForList(SELECT.formatted("coalesce(c.internal_memo, '')") + " where c.hairdresser_id = ? order by c.chart_id", u.profileId())
                 : jdbc.queryForList(SELECT.formatted("''::text") + " where c.customer_id = ? and c.chart_status = 'SHARED' order by c.chart_id", u.profileId());
@@ -137,5 +141,48 @@ public class ChartService {
 
     private int index(Map<String, Object> c) {
         return Arrays.asList(STATUS).indexOf(c.get("chart_status"));
+    }
+
+    /** カルテ一覧。各カルテに使用したカラー剤情報（mix）を付ける。 */
+    public List<Map<String, Object>> list(CurrentUser u) {
+        List<Map<String, Object>> rows = rawList(u);
+        if (rows.isEmpty()) {
+            return rows;
+        }
+        String in = String.join(",", Collections.nCopies(rows.size(), "?"));
+        Object[] ids = rows.stream().map(r -> r.get("id")).toArray();
+        Map<Object, List<Map<String, Object>>> byChart = new HashMap<>();
+        for (Map<String, Object> m : jdbc.queryForList("""
+                select t.chart_id as chart, m.mixture_id as id, m.product_id as pid, p.product_name as name, p.product_type as type,
+                       coalesce(m.amount, 0) as amount, coalesce(m.amount_unit, 'g') as unit, m.mixing_ratio as ratio
+                from product_mixtures m
+                join treatment_histories t on t.treatment_history_id = m.treatment_history_id
+                join treatment_products p on p.product_id = m.product_id
+                where t.chart_id in (""" + in + ") order by m.mixture_id", ids)) {
+            byChart.computeIfAbsent(m.get("chart"), k -> new ArrayList<>()).add(m);
+        }
+        rows.forEach(r -> r.put("mix", byChart.getOrDefault(r.get("id"), List.of())));
+        return rows;
+    }
+
+    /** 使用したカラー剤の保存。確定前のカルテのみ変更できる。 */
+    @Transactional
+    public void saveMixtures(CurrentUser u, long chartId, List<Map<String, Object>> items) {
+        Map<String, Object> c = own(chartId, u);
+        if (index(c) >= 3) {
+            throw new ApiException(HttpStatus.CONFLICT, "確定後はカラー剤情報を修正できません");
+        }
+        if (items.size() > 12) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "カラー剤は12件まで登録できます");
+        }
+        Long history = jdbc.queryForObject("select treatment_history_id from treatment_histories where chart_id = ?", Long.class, chartId);
+        jdbc.update("delete from product_mixtures where treatment_history_id = ?", history);
+        for (Map<String, Object> m : items) {
+            String unit = str(m, "unit");
+            Double ratio = m.get("ratio") instanceof Number n ? Math.max(0, n.doubleValue()) : null;
+            jdbc.update("insert into product_mixtures(treatment_history_id, product_id, amount, amount_unit, mixing_ratio, notes) values(?, ?, ?, ?, ?, ?)",
+                    history, id(m, "pid"), Math.max(0, num(m, "amount", 0)), List.of("g", "ml", "%").contains(unit) ? unit : "g", ratio, str(m, "notes"));
+        }
+        audit.log(u.userId(), "カラー剤情報を更新");
     }
 }
