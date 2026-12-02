@@ -40,6 +40,20 @@ public class SalonService {
                 where h.salon_id = ? and us.account_status = 'ACTIVE' order by h.hairdresser_id""", u.profileId());
     }
 
+    public List<Map<String, Object>> customers(CurrentUser u) {
+        requireSalon(u);
+        return jdbc.queryForList("""
+                select c.customer_id as id, c.display_name as n, coalesce(c.gender, '') as g,
+                       coalesce(c.avatar_uri, '') as av,
+                       string_agg(distinct h.display_name, ', ' order by h.display_name) as stylistNames
+                from customers c
+                join users customer_user on customer_user.user_id = c.user_id and customer_user.account_status = 'ACTIVE'
+                join customer_links link on link.customer_id = c.customer_id and link.link_status = 'ACTIVE'
+                join hairdressers h on h.hairdresser_id = link.hairdresser_id and h.salon_id = ?
+                group by c.customer_id, c.display_name, c.gender, c.avatar_uri
+                order by c.display_name, c.customer_id""", u.profileId());
+    }
+
     @Transactional
     public void addStylist(CurrentUser u, Map<String, Object> b) {
         requireSalon(u);

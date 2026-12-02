@@ -26,6 +26,11 @@ public class SalonController {
         return service.stylists(me);
     }
 
+    @GetMapping("/salon/customers")
+    public List<Map<String, Object>> customers(@RequestAttribute("me") CurrentUser me) {
+        return service.customers(me);
+    }
+
     @PostMapping("/salon/stylists")
     public void add(@RequestAttribute("me") CurrentUser me, @RequestBody Map<String, Object> b) {
         service.addStylist(me, b);

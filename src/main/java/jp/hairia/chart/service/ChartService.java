@@ -36,8 +36,10 @@ public class ChartService {
                    coalesce(t.treatment_content, '') as plan, coalesce(t.actual_result, '') as act,
                    coalesce(t.product_note, '') as dr,
                    case c.chart_status when 'DRAFT' then 0 when 'PLANNED' then 1 when 'IN_PROGRESS' then 2 when 'CONFIRMED' then 3 else 4 end as st,
-                   %s as memo
-            from charts c join treatment_histories t on t.chart_id = c.chart_id """;
+                   %s as memo, customer.display_name as "customerName", stylist.display_name as "stylistName"
+            from charts c join treatment_histories t on t.chart_id = c.chart_id
+            join customers customer on customer.customer_id = c.customer_id
+            join hairdressers stylist on stylist.hairdresser_id = c.hairdresser_id """;
     private final JdbcTemplate jdbc;
     private final ProfileService profile;
     private final AuditService audit;
@@ -50,6 +52,10 @@ public class ChartService {
 
     /** お客様には共有済みのカルテのみ返し、美容師メモは返さない。 */
     private List<Map<String, Object>> rawList(CurrentUser u) {
+        if (u.isSalon()) {
+            return jdbc.queryForList(SELECT.formatted("coalesce(c.internal_memo, '')")
+                    + " where stylist.salon_id = ? order by c.chart_id", u.profileId());
+        }
         return u.isHairdresser()
                 ? jdbc.queryForList(SELECT.formatted("coalesce(c.internal_memo, '')") + " where c.hairdresser_id = ? order by c.chart_id", u.profileId())
                 : jdbc.queryForList(SELECT.formatted("''::text") + " where c.customer_id = ? and c.chart_status = 'SHARED' order by c.chart_id", u.profileId());
@@ -121,18 +127,26 @@ public class ChartService {
         jdbc.update("insert into chart_shares(chart_id, shared_by, shared_with, consent_status, shared_at) select ?, ?, c.user_id, 'GRANTED', now() from customers c where c.customer_id = ?",
                 id, u.userId(), cid);
         audit.log(u.userId(), "カルテを共有");
-        notify.toPartner(u, cid, "CHART_SHARED", "カルテが共有されました", "");
+        if (u.isSalon()) {
+            Long customerUserId = jdbc.queryForObject("select user_id from customers where customer_id = ?", Long.class, cid);
+            notify.toUser(customerUserId, "CHART_SHARED", "カルテが共有されました", "");
+        } else {
+            notify.toPartner(u, cid, "CHART_SHARED", "カルテが共有されました", "");
+        }
     }
 
     private Map<String, Object> own(long id, CurrentUser u) {
-        if (!u.isHairdresser()) {
+        if (!u.isHairdresser() && !u.isSalon()) {
             throw ApiException.forbidden();
         }
+        String scope = u.isSalon()
+                ? "exists (select 1 from hairdressers h where h.hairdresser_id = c.hairdresser_id and h.salon_id = ?)"
+                : "c.hairdresser_id = ?";
         var l = jdbc.queryForList("""
                 select c.chart_id, c.customer_id, c.chart_status, coalesce(t.treatment_content, '') as plan,
                        coalesce(t.actual_result, '') as act, coalesce(t.product_note, '') as dr
                 from charts c join treatment_histories t on t.chart_id = c.chart_id
-                where c.chart_id = ? and c.hairdresser_id = ?""", id, u.profileId());
+                where c.chart_id = ? and """ + scope, id, u.profileId());
         if (l.isEmpty()) {
             throw ApiException.forbidden();
         }

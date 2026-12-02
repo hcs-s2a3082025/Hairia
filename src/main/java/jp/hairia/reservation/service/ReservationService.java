@@ -38,17 +38,21 @@ public class ReservationService {
 
     public List<Map<String, Object>> list(CurrentUser u) {
         return jdbc.queryForList("""
-                select reservation_id as id, customer_id as c, hairdresser_id as s,
-                       to_char(reserved_at, 'YYYY/MM/DD HH24:MI') as d,
-                       case reservation_status when 'CANCELLED' then 'キャンセル' else '予約確定' end as st,
-                       coalesce(menu_description, '') as menu
-                from reservations where %s = ? order by reserved_at""".formatted(u.isHairdresser() ? "hairdresser_id" : "customer_id"),
+                select r.reservation_id as id, r.customer_id as c, r.hairdresser_id as s,
+                       customer.display_name as "customerName", stylist.display_name as "stylistName",
+                       to_char(r.reserved_at, 'YYYY/MM/DD HH24:MI') as d,
+                       case r.reservation_status when 'CANCELLED' then 'キャンセル' else '予約確定' end as st,
+                       coalesce(r.menu_description, '') as menu
+                from reservations r
+                join customers customer on customer.customer_id = r.customer_id
+                join hairdressers stylist on stylist.hairdresser_id = r.hairdresser_id
+                where %s = ? order by r.reserved_at""".formatted(u.isSalon() ? "r.salon_id" : u.isHairdresser() ? "r.hairdresser_id" : "r.customer_id"),
                 u.profileId());
     }
 
     @Transactional
     public void create(CurrentUser u, Map<String, Object> b) {
-        if (u.isHairdresser()) {
+        if (u.isHairdresser() || u.isSalon()) {
             throw ApiException.forbidden();
         }
         long hid = id(b, "stylistId");
@@ -89,7 +93,7 @@ public class ReservationService {
     @Transactional
     public void cancel(CurrentUser u, long id) {
         int n = jdbc.update("update reservations set reservation_status = 'CANCELLED' where reservation_id = ? and "
-                + (u.isHairdresser() ? "hairdresser_id" : "customer_id") + " = ?", id, u.profileId());
+                + (u.isSalon() ? "salon_id" : u.isHairdresser() ? "hairdresser_id" : "customer_id") + " = ?", id, u.profileId());
         if (n == 0) {
             throw ApiException.forbidden();
         }

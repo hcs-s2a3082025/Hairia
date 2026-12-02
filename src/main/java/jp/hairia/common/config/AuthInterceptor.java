@@ -31,7 +31,10 @@ public class AuthInterceptor implements HandlerInterceptor {
             if (!rows.isEmpty()) {
                 CurrentUser me = rows.get(0);
                 String path = req.getRequestURI();
-                if (me.isSalon() && !(path.equals("/api/me") || path.startsWith("/api/salon"))) {
+                boolean salonAllowed = path.equals("/api/me") || path.startsWith("/api/salon/")
+                        || path.equals("/api/charts") || path.startsWith("/api/charts/")
+                        || path.equals("/api/reservations") || path.startsWith("/api/reservations/");
+                if (me.isSalon() && !salonAllowed) {
                     res.setStatus(403);
                     res.setContentType("application/json;charset=UTF-8");
                     res.getWriter().write("{\"message\":\"店舗アカウントでは利用できません\"}");
