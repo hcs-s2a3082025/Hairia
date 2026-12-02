@@ -32,6 +32,7 @@ public class AuthInterceptor implements HandlerInterceptor {
                 CurrentUser me = rows.get(0);
                 String path = req.getRequestURI();
                 boolean salonAllowed = path.equals("/api/me") || path.startsWith("/api/salon/")
+                        || path.equals("/api/audit")
                         || path.equals("/api/charts") || path.startsWith("/api/charts/")
                         || path.equals("/api/reservations") || path.startsWith("/api/reservations/");
                 if (me.isSalon() && !salonAllowed) {

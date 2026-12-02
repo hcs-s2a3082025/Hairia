@@ -21,10 +21,11 @@ async function load() {
   S.me = E(me);
   S.uid = me.id; S.role = me.role == 'SALON' ? 'z' : me.role == 'STYLIST' ? 's' : 'c';
   if (S.role == 'z') {
-    const [stylists, customers, charts, reservations] = await Promise.all([
-      api('/salon/stylists'), api('/salon/customers'), api('/charts'), api('/reservations')
+    const [stylists, customers, charts, reservations, log] = await Promise.all([
+      api('/salon/stylists'), api('/salon/customers'), api('/charts'), api('/reservations'), api('/audit')
     ]);
     S.me = E(me); S.stylists = E(stylists); S.cust = E(customers); S.kt = E(charts);
+    S.log = E(log);
     const bookings = E(reservations);
     S.rs = bookings.filter(r => r.st != 'キャンセル');
     S.bk = bookings.map(r => ({...r, s: r.st, n: r.customerName, stylist: r.stylistName}));
@@ -83,7 +84,12 @@ async function adv(i) { await run(async () => { await saveFields(i); await api('
 function fin(i) { return adv(i); }
 async function knew() {
   await run(async () => {
-    const d = await api('/charts', 'POST', {customerId: S.cur, menu: 'カラー', plan: `${S.in.col}（実現可能性 ${S.ai ? S.ai.lv : '-'}）`});
+    const hair = S.ct == 'hair', result = S.ai || {};
+    const menu = hair ? '髪質ケア' : 'カラー';
+    const plan = hair
+      ? `髪質分析：ランク ${result.rank || '-'}（${result.rankLabel || '未入力'}）・ダメージ ${Number(S.in.dm) || '-'} / 5`
+      : `希望カラー ${S.in.col}（実現可能性 ${result.lv || '-'}）`;
+    const d = await api('/charts', 'POST', {customerId: S.cur, menu, plan});
     await load(); go('ke', d.id);
   });
 }
@@ -105,13 +111,25 @@ async function ana() {
   if (S.ct == 'color') {
     const customer = C(S.cur);
     if (!customer || +customer.hairAnalysisCount < 1) return T('先に髪の毛分析を1回以上完了してください');
-    if (+customer.customerHistoryCount < 1) return T('お客様に髪の履歴を1件以上登録してもらってください');
+  } else {
+    const customer = C(S.cur);
+    if (!customer || !customer.aiOk) return T('髪の状態分析には、お客様のAI利用への同意が必要です');
   }
   await run(async () => {
     T('分析中…');
-    const input = {...form};
-    if (S.ct == 'hair') input.histories = histories.map(h => ({...h, count: Number(h.count)}));
-    S.ai = await api('/counselings/analysis', 'POST', {customerId: S.cur, type: S.ct, ...input});
+    if (S.ct == 'hair') {
+      S.ai = await api('/counselings/hair-analysis', 'POST', {
+        customerId: S.cur,
+        photoText: form.note,
+        th: form.th,
+        cu: form.cu,
+        dm: Number(form.dm),
+        histories: histories.map(h => ({...h, count: Number(h.count)}))
+      });
+    } else {
+      const input = {...form};
+      S.ai = await api('/counselings/analysis', 'POST', {customerId: S.cur, type: S.ct, ...input});
+    }
     S.draft = null; await load(); go('ai');
   });
 }
@@ -140,6 +158,24 @@ function setHairPhoto(el) {
   });
 }
 function removeHairPhoto() { S.in.photo = ''; render(); }
+async function describeHairPhoto() {
+  const customer = C(S.cur), photo = S.in && S.in.photo, customerId = S.cur;
+  if (!customer || !customer.aiOk) return T('写真のAI分析には、お客様の同意が必要です');
+  if (!photo) return T('先に髪の写真を選択してください');
+  S.photoAnalyzing = true; render();
+  try {
+    const result = await api('/counselings/photo-analysis', 'POST', {customerId, image: photo});
+    if (S.page == 'ci' && S.ct == 'hair' && S.cur == customerId && S.in.photo == photo) {
+      S.in.note = result.text || '';
+      T('写真の観察文を追加しました。内容を確認・編集してください');
+    }
+  } catch (e) {
+    T(e && e.message ? e.message : '写真分析に失敗しました');
+  } finally {
+    S.photoAnalyzing = false;
+    if (S.page == 'ci') render();
+  }
+}
 async function addCustomerHistory() {
   const body = {
     type: $('#customer-history-type').value,
@@ -312,7 +348,7 @@ function filterSalonCharts(query) { S.salonChartQuery = query; const list = $('#
 P.zk = () => hd('カルテ管理') + `<input class="salon-chart-search" type="search" placeholder="お客様・美容師・メニューで検索" value="${esc(S.salonChartQuery || '')}" oninput="filterSalonCharts(this.value)"><div class="card" id="salon-chart-list">${salonChartRows(salonChartMatches(S.salonChartQuery))}</div>`;
 P.zke = a => { const k = K(a); if (!k) return hd('カルテ管理', ['zk']) + '<div class="card"><small>カルテが見つかりません。</small></div>'; const st = k.st, planDisabled = st >= 2 ? 'disabled' : '', resultDisabled = st < 2 || st >= 3 ? 'disabled' : ''; const action = st == 0 ? `<button class="btn" onclick="advanceSalonChart(${k.id})">施術予定にする</button>` : st == 1 ? `<button class="btn" onclick="advanceSalonChart(${k.id})">施術を開始する</button>` : st == 2 ? `<button class="btn" onclick="advanceSalonChart(${k.id})">実績を確定する</button>` : st == 3 ? `<button class="btn" onclick="shareSalonChart(${k.id})">お客様に共有する</button>` : '<div class="nt">共有済みのカルテです。</div>'; return hd('カルテ詳細', ['zk']) + `<div class="card">${bd(st)}${row('お客様', k.customerName || 'お客様')}${row('担当美容師', k.stylistName || '美容師')}${row('施術日', k.d)}${row('メニュー', k.menu)}<label>施術予定</label><textarea rows="3" ${planDisabled} oninput="K(${k.id}).plan=this.value">${k.plan || ''}</textarea><label>施術実績</label><textarea rows="3" ${resultDisabled} oninput="K(${k.id}).act=this.value">${k.act || ''}</textarea><label>薬剤メモ</label><textarea rows="2" ${resultDisabled} oninput="K(${k.id}).dr=this.value">${k.dr || ''}</textarea><label>美容師メモ（お客様には非表示）</label><textarea rows="2" oninput="K(${k.id}).memo=this.value">${k.memo || ''}</textarea></div><button class="btn ol" onclick="saveSalonChart(${k.id})">変更を保存</button>${action}`; };
 P.zr = () => hd('予約管理') + `<div class="card">${(S.bk || []).map(b => `<div class="reservation-item"><div><b>${b.d}</b><small>${b.menu || ''}</small><small>お客様：${b.customerName || b.n || 'お客様'} ・ 担当：${b.stylistName || b.stylist || '美容師'}</small><small>${b.s}</small></div>${b.s != 'キャンセル' ? `<button onclick="cancelSalonReservation(${b.id})">キャンセル</button>` : ''}</div>`).join('') || '<small>予約はありません</small>'}</div>`;
-P.zs = () => { const m = S.me || {}; return hd('店舗設定') + `<div class="card ct">${av(m, 'lg')}<label class="fl">${ic('cam', 16)} 店舗アイコンを変更<input type="file" accept="image/*" hidden onchange="pick(this,S.me)"></label>${presetRow()}<label>店舗名</label><input value="${m.n || ''}" oninput="S.me.n=this.value"><label>住所</label><input value="${m.addr || ''}" oninput="S.me.addr=this.value"><label>電話番号</label><input value="${m.tel || ''}" oninput="S.me.tel=this.value"><button class="btn" onclick="saveMe(1)">保存する</button></div><button class="btn ol" onclick="out()">ログアウト</button>`; };
+P.zs = () => { const m = S.me || {}; return hd('店舗設定') + `<div class="card ct">${av(m, 'lg')}<label class="fl">${ic('cam', 16)} 店舗アイコンを変更<input type="file" accept="image/*" hidden onchange="pick(this,S.me)"></label>${presetRow()}<label>店舗名</label><input value="${m.n || ''}" oninput="S.me.n=this.value"><label>住所</label><input value="${m.addr || ''}" oninput="S.me.addr=this.value"><label>電話番号</label><input value="${m.tel || ''}" oninput="S.me.tel=this.value"><button class="btn" onclick="saveMe(1)">保存する</button></div><h3>美容師の操作履歴</h3><div class="card">${(S.log || []).map(x => `<div class="rw"><span>${x}</span></div>`).join('') || '<small>操作履歴はありません</small>'}</div><button class="btn ol" onclick="out()">ログアウト</button>`; };
 async function addStylist() { await run(async () => { await api('/salon/stylists', 'POST', {name: $('#ns1').value, email: $('#ns2').value, password: $('#ns3').value}); await load(); T('美容師アカウントを追加しました'); render(); }); }
 async function rmStylist(id) { if (!confirm('この美容師を所属から外しますか？')) return; await run(async () => { await api('/salon/stylists/' + id + '/remove', 'POST'); await load(); T('所属から外しました'); render(); }); }
 async function saveSalonChart(id) { await run(async () => { const k = K(id); await api('/charts/' + id, 'PUT', {plan: un(k.plan), act: un(k.act), dr: un(k.dr), memo: un(k.memo)}); await load(); T('カルテを保存しました'); go('zke', id); }); }

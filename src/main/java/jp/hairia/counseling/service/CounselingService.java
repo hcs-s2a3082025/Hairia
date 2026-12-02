@@ -15,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import static jp.hairia.common.validation.Body.id;
@@ -31,6 +32,12 @@ import static jp.hairia.common.validation.Body.str;
 public class CounselingService {
     private static final Map<String, Double> COLOR_LEVEL = Map.of(
             "ナチュラルブラウン", 0.0, "アッシュブラウン", 1.0, "ミルクティーベージュ", 2.5, "ピンクベージュ", 2.0, "アッシュグレー", 3.5);
+    private static final Map<String, String> COLOR_SWATCHES = Map.of(
+            "ナチュラルブラウン", "#80594E",
+            "アッシュブラウン", "#8B8588",
+            "ミルクティーベージュ", "#C9AD98",
+            "ピンクベージュ", "#BB8BAF",
+            "アッシュグレー", "#85858E");
     private final JdbcTemplate jdbc;
     private final ObjectMapper om;
     private final ProfileService profile;
@@ -67,17 +74,17 @@ public class CounselingService {
             if (hairAnalysisCount == null || hairAnalysisCount == 0) {
                 throw new ApiException(HttpStatus.CONFLICT, "先に髪の毛分析を完了してください");
             }
-            if (!histories.customerHasHistory(cid)) {
-                throw new ApiException(HttpStatus.CONFLICT, "お客様に髪の履歴を1件以上登録してもらってください");
-            }
         }
         String photo = color ? null : imageUri(b.get("photo") instanceof String s ? s : null, 1_500_000);
         if (photo != null) {
             profile.requireAiConsent(cid);
         }
         String col = color ? str(b, "col") : "";
-        if (color && !COLOR_LEVEL.containsKey(col)) {
+        if (color && !isSupportedColor(col)) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "希望カラーを選択してください");
+        }
+        if (color && col.matches("#[0-9a-fA-F]{6}")) {
+            col = col.toUpperCase(Locale.ROOT);
         }
         int dmg = (int) Math.max(1, Math.min(5, num(b, "dm", 3)));
         if (!color) {
@@ -86,7 +93,7 @@ public class CounselingService {
         List<Map<String, Object>> treatmentHistory = histories.forAnalysis(cid);
         boolean bleach = hasTreatment(treatmentHistory, "BLEACH");
         boolean perm = hasTreatment(treatmentHistory, "PERM");
-        double score = color ? COLOR_LEVEL.get(col) + (dmg - 1) * 0.6 + (bleach ? 0.8 : 0) + (perm ? 0.4 : 0) : 0;
+        double score = color ? colorLevel(col) + (dmg - 1) * 0.6 + (bleach ? 0.8 : 0) + (perm ? 0.4 : 0) : 0;
         String level = color ? (score < 2.2 ? "A" : score < 3.6 ? "B" : "C") : "";
 
         long counseling = jdbc.queryForObject("""
@@ -133,6 +140,41 @@ public class CounselingService {
 
     private boolean hasTreatment(List<Map<String, Object>> records, String type) {
         return records.stream().anyMatch(record -> type.equals(record.get("type")));
+    }
+
+    static boolean isSupportedColor(String color) {
+        return COLOR_LEVEL.containsKey(color) || color != null && color.matches("#[0-9a-fA-F]{6}");
+    }
+
+    static double colorLevel(String color) {
+        Double knownLevel = COLOR_LEVEL.get(color);
+        if (knownLevel != null) {
+            return knownLevel;
+        }
+        int[] target = rgb(color);
+        int nearestDistance = Integer.MAX_VALUE;
+        double nearestLevel = COLOR_LEVEL.get("ナチュラルブラウン");
+        for (Map.Entry<String, String> swatch : COLOR_SWATCHES.entrySet()) {
+            int[] candidate = rgb(swatch.getValue());
+            int distance = 0;
+            for (int i = 0; i < target.length; i++) {
+                int difference = target[i] - candidate[i];
+                distance += difference * difference;
+            }
+            if (distance < nearestDistance) {
+                nearestDistance = distance;
+                nearestLevel = COLOR_LEVEL.get(swatch.getKey());
+            }
+        }
+        return nearestLevel;
+    }
+
+    private static int[] rgb(String hex) {
+        return new int[] {
+                Integer.parseInt(hex.substring(1, 3), 16),
+                Integer.parseInt(hex.substring(3, 5), 16),
+                Integer.parseInt(hex.substring(5, 7), 16)
+        };
     }
 
     private String historyDescription(Map<String, Object> record) {

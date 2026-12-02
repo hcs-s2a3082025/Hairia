@@ -22,6 +22,11 @@ docker compose up -d db
 `DATABASE_URL`、`DATABASE_USERNAME`、`DATABASE_PASSWORD` 環境変数を設定してください。
 Composeの既定パスワード（`hairia_dev`）はローカル開発専用です。本番環境では必ず変更してください。
 
+髪の状態分析は、`ANTHROPIC_API_KEY` を設定するとAnthropic APIを利用します。任意で
+`ANTHROPIC_MODEL` と `ANTHROPIC_BASE_URL` も設定できます。APIキーが未設定、またはAI分析に失敗した場合は
+ルールベースの結果に切り替わります。写真のAI観察文作成は、同意済みのお客様について美容師が画面上で明示的に実行した場合のみ写真を送信し、APIキーが必要です。写真そのものはDBに保存しません。
+PowerShellでは起動前に `$env:ANTHROPIC_API_KEY = "あなたのAPIキー"` を設定してください。キーをソースコードやGitに登録しないでください。
+
 ## プロジェクト構成
 
 ```text
@@ -112,21 +117,21 @@ Composeの既定パスワード（`hairia_dev`）はローカル開発専用で�
 | 認証 | `POST /api/auth/signup` `login` `logout` |
 | プロフィール | `GET/PUT /api/me` `GET /api/customers` `GET /api/hairdressers` |
 | QR連携 | `POST /api/qr`（美容師） `POST /api/qr/redeem`（お客様） |
-| カウンセリング・分析 | `POST /api/counselings/analysis`（ロードマップ下書きも作成） |
+| カウンセリング・分析 | `POST /api/counselings/analysis`（カラー分析）`POST /api/counselings/photo-analysis`（写真の観察文）`POST /api/counselings/hair-analysis`（髪の状態分析） |
 | ロードマップ | `GET /api/roadmaps` `POST /api/roadmaps/{customerId}/share` |
 | カルテ | `GET/POST /api/charts` `PUT /api/charts/{id}` `POST /api/charts/{id}/advance` `/share` |
 | チャット | `GET/POST /api/chat/messages` `POST /api/chat/read` |
 | 予約 | `GET/POST /api/reservations` `POST /api/reservations/{id}/cancel` |
 | カラー剤 | `GET/POST /api/products`（製品マスタ）`PUT /api/charts/{id}/mixtures`（カルテの使用薬剤。確定前のみ） |
 | 店舗 | `GET /api/salons`（所属店舗の選択肢）`GET/POST /api/salon/stylists` `POST /api/salon/stylists/{id}/remove`（店舗アカウント） |
-| 操作履歴 | `GET /api/audit`（美容師） |
+| 操作履歴 | `GET /api/audit`（美容師本人・所属美容師の履歴を閲覧する店舗アカウント） |
 | 通知 | `GET /api/notifications` `POST /api/notifications/read` |
 | パスワード再設定 | `POST /api/auth/password-reset/request` `confirm` |
 | 連携解除・退会 | `POST /api/links/{hairdresserId}/end` `POST /api/me/withdraw` |
 | ロードマップ修正 | `PUT /api/roadmaps/{customerId}/steps`（修正後は下書きに戻り、再共有が必要） |
 
 お客様には共有済みのカルテ・ロードマップだけが返り、美容師メモは返りません。
-AI分析は現在ルールベース（`model_version = rule-v1`）で、`CounselingService` に閉じています。
+カラー分析はルールベースです。髪の状態分析は、AI設定時はAnthropic APIを利用し、未設定時や失敗時はルールベースに切り替わります。分析結果は美容師の判断を補助する参考情報です。
 
 ## 注意事項
 - DBマイグレーションは V1（既存）→ V2（拡張）→ V3（パスワード再設定）→ V4（店舗アカウント・カラー剤の初期データ）。デモ用は db/demo（V1000, V1001）。デモデータ適用済みのDBに後から V3 を適用できるよう

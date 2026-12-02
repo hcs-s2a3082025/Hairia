@@ -45,7 +45,7 @@ public class SalonService {
         return jdbc.queryForList("""
                 select c.customer_id as id, c.display_name as n, coalesce(c.gender, '') as g,
                        coalesce(c.avatar_uri, '') as av,
-                       string_agg(distinct h.display_name, ', ' order by h.display_name) as stylistNames
+                       string_agg(distinct h.display_name, ', ' order by h.display_name) as "stylistNames"
                 from customers c
                 join users customer_user on customer_user.user_id = c.user_id and customer_user.account_status = 'ACTIVE'
                 join customer_links link on link.customer_id = c.customer_id and link.link_status = 'ACTIVE'

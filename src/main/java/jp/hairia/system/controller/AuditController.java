@@ -20,6 +20,9 @@ public class AuditController {
 
     @GetMapping
     public List<String> recent(@RequestAttribute("me") CurrentUser me) {
-        return me.isHairdresser() ? audit.recent(me.userId()) : List.of();
+        if (me.isHairdresser()) {
+            return audit.recent(me.userId());
+        }
+        return me.isSalon() ? audit.recentForSalon(me) : List.of();
     }
 }
