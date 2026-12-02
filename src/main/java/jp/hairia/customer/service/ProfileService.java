@@ -13,6 +13,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Map;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.sql.Date;
 
 import static jp.hairia.common.validation.Body.bool;
 import static jp.hairia.common.validation.Body.imageUri;
@@ -45,9 +48,12 @@ public class ProfileService {
                     from hairdressers h left join salons s on s.salon_id = h.salon_id where h.user_id = ?""", u.userId());
         }
         return jdbc.queryForMap("""
-                select customer_id as id, 'CUSTOMER'::text as role, display_name as n, coalesce(gender, '') as g,
-                       coalesce(avatar_uri, '') as av, consent_share as cons, consent_ai as "aiOk", consent_external as ext
-                from customers where user_id = ?""", u.userId());
+                select c.customer_id as id, 'CUSTOMER'::text as role, c.display_name as n, coalesce(c.gender, '') as g,
+                       coalesce(c.avatar_uri, '') as av, c.consent_share as cons, c.consent_ai as "aiOk",
+                       c.consent_external as ext, coalesce(c.hair_note, '') as "hairNote",
+                       coalesce(to_char(c.birth_date, 'YYYY-MM-DD'), '') as "birthDate",
+                       usr.email, to_char(usr.created_at, 'YYYY/MM/DD') as "joinedAt"
+                from customers c join users usr on usr.user_id = c.user_id where c.user_id = ?""", u.userId());
     }
 
     @Transactional
@@ -77,12 +83,28 @@ public class ProfileService {
                 jdbc.update("update hairdressers set salon_id = ? where hairdresser_id = ?", sid, u.profileId());
             }
         } else {
+            Date birthDate = null;
+            if (b.containsKey("birthDate")) {
+                String value = opt(b, "birthDate");
+                if (value != null && !value.isBlank()) {
+                    try {
+                        LocalDate parsed = LocalDate.parse(value);
+                        if (parsed.isAfter(LocalDate.now())) {
+                            throw new ApiException(HttpStatus.BAD_REQUEST, "生年月日は今日以前の日付を入力してください");
+                        }
+                        birthDate = Date.valueOf(parsed);
+                    } catch (DateTimeParseException e) {
+                        throw new ApiException(HttpStatus.BAD_REQUEST, "生年月日の形式が正しくありません");
+                    }
+                }
+            }
             jdbc.update("""
                     update customers set display_name = coalesce(nullif(?::text, ''), display_name),
-                           gender = coalesce(?::text, gender), avatar_uri = coalesce(?::text, avatar_uri),
+                           gender = coalesce(?::text, gender), birth_date = case when ? then ?::date else birth_date end,
+                           avatar_uri = coalesce(?::text, avatar_uri),
                            consent_share = coalesce(?::boolean, consent_share), consent_ai = coalesce(?::boolean, consent_ai),
                            consent_external = coalesce(?::boolean, consent_external)
-                    where customer_id = ?""", opt(b, "name"), opt(b, "gender"), av,
+                    where customer_id = ?""", opt(b, "name"), opt(b, "gender"), b.containsKey("birthDate"), birthDate, av,
                     bool(b, "cons"), bool(b, "aiOk"), bool(b, "ext"), u.profileId());
         }
     }
@@ -91,7 +113,13 @@ public class ProfileService {
     public List<Map<String, Object>> customers(CurrentUser u) {
         String sql = """
                 select c.customer_id as id, c.display_name as n, coalesce(c.hair_note, '') as h, c.consent_share as cons,
-                       coalesce(c.gender, '') as g, coalesce(c.avatar_uri, '') as av from customers c """;
+                       c.consent_ai as "aiOk",
+                       coalesce(c.gender, '') as g, coalesce(c.avatar_uri, '') as av,
+                       (select count(*) from counselings x where x.customer_id = c.customer_id
+                        and x.counseling_type = 'HAIR' and x.counseling_status = 'COMPLETED') as "hairAnalysisCount",
+                       (select count(*) from customer_treatment_histories x where x.customer_id = c.customer_id
+                        and x.customer_entered = true) as "customerHistoryCount"
+                from customers c """;
         List<Map<String, Object>> rows = u.isHairdresser()
                 ? jdbc.queryForList(sql + " where c.customer_id in (select customer_id from customer_links where hairdresser_id = ? and link_status = 'ACTIVE') order by c.customer_id", u.profileId())
                 : jdbc.queryForList(sql + " where c.customer_id = ?", u.profileId());
@@ -121,6 +149,13 @@ public class ProfileService {
         Boolean ok = jdbc.queryForObject("select consent_share from customers where customer_id = ?", Boolean.class, customerId);
         if (!Boolean.TRUE.equals(ok)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "お客様の同意がありません");
+        }
+    }
+
+    public void requireAiConsent(long customerId) {
+        Boolean ok = jdbc.queryForObject("select consent_ai from customers where customer_id = ?", Boolean.class, customerId);
+        if (!Boolean.TRUE.equals(ok)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "写真のAI分析への利用に同意がありません");
         }
     }
 

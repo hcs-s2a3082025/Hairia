@@ -18,13 +18,18 @@ const E = o => typeof o == 'string' ? esc(o) : Array.isArray(o) ? o.map(E)
   : o && typeof o == 'object' ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, k == 'av' || k == 'img' ? (typeof v == 'string' && IMGRE.test(v) ? v : (k == 'img' ? null : '')) : E(v)])) : o;
 async function load() {
   const me = await api('/me');
+  S.me = E(me);
   S.uid = me.id; S.role = me.role == 'SALON' ? 'z' : me.role == 'STYLIST' ? 's' : 'c';
   if (S.role == 'z') { S.me = E(me); S.stylists = E(await api('/salon/stylists')); return; }
   const st = S.role == 's', none = Promise.resolve([]);
   const [cust, sy, kt, msg, rs, rms, log, nf, pr, sl] = await Promise.all(
     ['/customers', '/hairdressers', '/charts', '/chat/messages', '/reservations', '/roadmaps', '/audit', '/notifications'].map(p => api(p)).concat(st ? [api('/products'), api('/salons')] : [none, none]));
   S.cust = E(cust); SY = E(sy); S.kt = E(kt); S.msg = E(msg); S.products = E(pr); S.salons = E(sl);
-  S.rs = rs.filter(r => r.st != 'キャンセル'); S.bk = rs.map(r => ({id: r.id, d: r.d, s: r.st}));
+  if (S.role == 'c') {
+    S.customerHistories = E(await api(`/customers/${S.uid}/treatment-histories`));
+    S.historyCustomerId = S.uid;
+  }
+  S.rs = E(rs).filter(r => r.st != 'キャンセル'); S.bk = rs.map(r => E({id: r.id, d: r.d, s: r.st, menu: r.menu}));
   S.rms = E(rms); S.log = E(log); S.nf = E(nf); S.ai_ok = me.aiOk !== false; S.ext = !!me.ext;
   if (S.role == 's' && !C(S.cur)) S.cur = S.cust[0] ? S.cust[0].id : 0;
   syncRm();
@@ -32,6 +37,14 @@ async function load() {
 function syncRm() { const r = S.rms[S.role == 's' ? S.cur : S.uid]; S.rm = r ? r.steps : []; S.rmSh = r ? r.shared : false; }
 function go(p, a) {
   S.page = p; S.arg = a; syncRm(); render();
+  if ((p == 'ci' && S.role == 's') || (p == 'th' && S.role == 'c')) {
+    const customerId = p == 'th' ? S.uid : S.cur;
+    api(`/customers/${customerId}/treatment-histories`).then(rows => {
+      if (S.page == p && (p == 'th' ? S.uid : S.cur) == customerId) {
+        S.customerHistories = E(rows); S.historyCustomerId = customerId; render();
+      }
+    }).catch(e => T(e.message));
+  }
   if (p == 'ch' && a) api('/chat/read', 'POST', {withId: a}).then(load).then(() => { if (S.page == 'ch' && S.arg == a) render(); }).catch(() => {});
 }
 async function enter() {
@@ -74,9 +87,20 @@ async function share(i) {
   });
 }
 async function ana() {
+  if (S.ct == 'hair' && (S.in.histories || []).some(h =>
+    !h.type || !h.date || !Number.isInteger(+h.count) || +h.count < 1 || +h.count > 100)) {
+    return T('施術履歴を追加する場合は、施術内容・施術日・回数を正しく入力してください');
+  }
+  if (S.ct == 'color') {
+    const customer = C(S.cur);
+    if (!customer || +customer.hairAnalysisCount < 1) return T('先に髪の毛分析を1回以上完了してください');
+    if (+customer.customerHistoryCount < 1) return T('お客様に髪の履歴を1件以上登録してもらってください');
+  }
   await run(async () => {
     T('分析中…');
-    S.ai = await api('/counselings/analysis', 'POST', {customerId: S.cur, type: S.ct, ...S.in});
+    const input = {...S.in};
+    if (S.ct == 'hair') input.histories = (S.in.histories || []).map(h => ({...h, count: Number(h.count)}));
+    S.ai = await api('/counselings/analysis', 'POST', {customerId: S.cur, type: S.ct, ...input});
     S.draft = null; await load(); go('ai');
   });
 }
@@ -94,13 +118,43 @@ function sendImg(el) {
   const f = el.files[0]; if (!f) return;
   shrink(f, 900, u => run(async () => { await api('/chat/messages', 'POST', {withId: S.arg, image: u}); await load(); render(); }));
 }
-function pick(el, o) { const f = el.files[0]; if (f) shrink(f, 300, u => { o.av = u; render(); saveMe(1); }); }
+function pick(el, o) { const f = el.files[0]; if (f) shrink(f, 300, u => { o.av = u; render(); if (o !== S.myDraft) saveMe(1); }); }
+function setHairPhoto(el) {
+  const f = el.files[0]; if (!f) return;
+  if (!f.type.startsWith('image/')) return T('画像ファイルを選択してください');
+  if (f.size > 20 * 1024 * 1024) return T('20MB以下の画像を選択してください');
+  shrink(f, 1000, u => {
+    if (u.length > 1500000) return T('画像を圧縮できませんでした。別の写真をお試しください');
+    S.in.photo = u; render();
+  });
+}
+function removeHairPhoto() { S.in.photo = ''; render(); }
+async function addCustomerHistory() {
+  const body = {
+    type: $('#customer-history-type').value,
+    date: $('#customer-history-date').value,
+    count: Number($('#customer-history-count').value),
+    notes: $('#customer-history-notes').value
+  };
+  if (!body.date) return T('施術日を入力してください');
+  await run(async () => {
+    await api(`/customers/${S.uid}/treatment-histories`, 'POST', body);
+    await load(); S.page = 'th'; render(); T('髪の履歴を登録しました');
+  });
+}
+async function deleteCustomerHistory(id) {
+  await run(async () => {
+    await api(`/treatment-histories/${id}`, 'DELETE');
+    await load(); S.page = 'th'; render(); T('髪の履歴を削除しました');
+  });
+}
 async function book() {
-  if (!S.slot) return T('日時を選択してください');
+  if (!S.bookingDate || !S.slot) return T('日付と時間を選択してください');
+  if (!S.bookingMenu) return T('予約内容を選択してください');
   const sid = Object.keys(SY)[0]; if (!sid) return T('先に美容師と連携してください');
   await run(async () => {
-    await api('/reservations', 'POST', {stylistId: +sid, slot: '2026-' + S.slot.replace('/', '-').replace(' ', 'T')});
-    S.slot = ''; await load(); render();
+    await api('/reservations', 'POST', {stylistId: +sid, slot: S.slot, menu: S.bookingMenu, note: S.bookingNote});
+    S.slot = ''; S.bookingDate = ''; S.bookingMenu = ''; S.bookingNote = ''; await load(); render();
   });
 }
 async function cancelRs(id) { await run(async () => { await api('/reservations/' + id + '/cancel', 'POST'); await load(); render(); }); }
@@ -109,7 +163,7 @@ async function saveMe(toast) {
   const m = S.role == 'z' ? S.me : S.role == 's' ? SY[S.uid] : C(S.uid);
   const body = S.role == 'z' ? {name: un(m.n), addr: un(m.addr), tel: un(m.tel), av: m.av}
     : S.role == 's' ? {name: un(m.n), gender: m.g, av: m.av, salonId: m.salonId ?? null}
-    : {name: un(m.n), gender: m.g, av: m.av, cons: m.cons, aiOk: S.ai_ok, ext: S.ext};
+    : {name: un(m.n), gender: m.g, birthDate: m.birthDate, av: m.av, cons: m.cons, aiOk: S.ai_ok, ext: S.ext};
   await run(async () => { await api('/me', 'PUT', body); await load(); if (toast) T('保存しました'); render(); });
 }
 /* ---- QRコード表示（美容師）・読み取り（お客様） ---- */
@@ -199,7 +253,7 @@ const presetRow = () => `<div class="pre">${PRESETS.map((p, i) => `<b style="bac
 function setPreset(i) {
   const c = document.createElement('canvas'); c.width = c.height = 160; const x = c.getContext('2d');
   x.fillStyle = PRESETS[i][0]; x.fillRect(0, 0, 160, 160); x.font = '84px serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(PRESETS[i][1], 80, 90);
-  const o = S.role == 'z' ? S.me : S.role == 's' ? SY[S.uid] : C(S.uid); o.av = c.toDataURL('image/png'); render(); saveMe(1);
+  const o = S.role == 'c' && S.profileEditing ? S.myDraft : S.role == 'z' ? S.me : S.role == 's' ? SY[S.uid] : C(S.uid); o.av = c.toDataURL('image/png'); render(); if (o !== S.myDraft) saveMe(1);
 }
 const selfAv = () => { const m = S.role == 's' ? SY[S.uid] : C(S.uid); return m ? `<a onclick="go('${S.role == 's' ? 'pv' : 'my'}')">${av(m)}</a>` : ''; };
 const shopSel = s => `<select onchange="SY[S.uid].salonId=this.value?+this.value:null"><option value="">（未所属）</option>${(S.salons || []).map(x => `<option value="${x.id}" ${x.id == s.salonId ? 'selected' : ''}>${x.n}</option>`).join('')}</select>`;

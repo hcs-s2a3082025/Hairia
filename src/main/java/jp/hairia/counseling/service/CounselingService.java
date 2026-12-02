@@ -5,8 +5,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import jp.hairia.common.config.CurrentUser;
 import jp.hairia.common.exception.ApiException;
 import jp.hairia.customer.service.ProfileService;
+import jp.hairia.customer.service.TreatmentHistoryService;
 import jp.hairia.roadmap.service.RoadmapService;
 import jp.hairia.system.service.AuditService;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 
 import static jp.hairia.common.validation.Body.id;
+import static jp.hairia.common.validation.Body.imageUri;
 import static jp.hairia.common.validation.Body.num;
 import static jp.hairia.common.validation.Body.str;
 
@@ -31,13 +34,16 @@ public class CounselingService {
     private final JdbcTemplate jdbc;
     private final ObjectMapper om;
     private final ProfileService profile;
+    private final TreatmentHistoryService histories;
     private final RoadmapService roadmaps;
     private final AuditService audit;
 
-    public CounselingService(JdbcTemplate jdbc, ObjectMapper om, ProfileService profile, RoadmapService roadmaps, AuditService audit) {
+    public CounselingService(JdbcTemplate jdbc, ObjectMapper om, ProfileService profile, TreatmentHistoryService histories,
+                             RoadmapService roadmaps, AuditService audit) {
         this.jdbc = jdbc;
         this.om = om;
         this.profile = profile;
+        this.histories = histories;
         this.roadmaps = roadmaps;
         this.audit = audit;
     }
@@ -49,25 +55,65 @@ public class CounselingService {
         }
         long cid = id(b, "customerId");
         profile.requireLink(u.profileId(), cid);
-        boolean color = "color".equals(str(b, "type"));
-        String col = str(b, "col").isEmpty() ? "アッシュブラウン" : str(b, "col");
+        String type = str(b, "type");
+        if (!"color".equals(type) && !"hair".equals(type)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "分析の種類が正しくありません");
+        }
+        boolean color = "color".equals(type);
+        if (color) {
+            Integer hairAnalysisCount = jdbc.queryForObject("""
+                    select count(*) from counselings where customer_id = ?
+                    and counseling_type = 'HAIR' and counseling_status = 'COMPLETED'""", Integer.class, cid);
+            if (hairAnalysisCount == null || hairAnalysisCount == 0) {
+                throw new ApiException(HttpStatus.CONFLICT, "先に髪の毛分析を完了してください");
+            }
+            if (!histories.customerHasHistory(cid)) {
+                throw new ApiException(HttpStatus.CONFLICT, "お客様に髪の履歴を1件以上登録してもらってください");
+            }
+        }
+        String photo = color ? null : imageUri(b.get("photo") instanceof String s ? s : null, 1_500_000);
+        if (photo != null) {
+            profile.requireAiConsent(cid);
+        }
+        String col = color ? str(b, "col") : "";
+        if (color && !COLOR_LEVEL.containsKey(col)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "希望カラーを選択してください");
+        }
         int dmg = (int) Math.max(1, Math.min(5, num(b, "dm", 3)));
-        boolean bleach = num(b, "bl", 0) > 0, dyed = num(b, "co", 0) > 0, perm = num(b, "pm", 0) > 0, straight = num(b, "sc", 0) > 0;
-        double score = COLOR_LEVEL.getOrDefault(col, 1.0) + (dmg - 1) * 0.6 + (bleach ? 0.8 : 0) + (perm ? 0.4 : 0);
-        String level = score < 2.2 ? "A" : score < 3.6 ? "B" : "C";
+        if (!color) {
+            histories.recordCounselingEntries(u, cid, b.get("histories"));
+        }
+        List<Map<String, Object>> treatmentHistory = histories.forAnalysis(cid);
+        boolean bleach = hasTreatment(treatmentHistory, "BLEACH");
+        boolean perm = hasTreatment(treatmentHistory, "PERM");
+        double score = color ? COLOR_LEVEL.get(col) + (dmg - 1) * 0.6 + (bleach ? 0.8 : 0) + (perm ? 0.4 : 0) : 0;
+        String level = color ? (score < 2.2 ? "A" : score < 3.6 ? "B" : "C") : "";
 
         long counseling = jdbc.queryForObject("""
                 insert into counselings(customer_id, hairdresser_id, counseling_type, counseling_status, completed_at)
                 values(?, ?, ?, 'COMPLETED', now()) returning counseling_id""", Long.class, cid, u.profileId(), color ? "COLOR" : "HAIR");
-        List<String> history = new ArrayList<>();
-        if (bleach) history.add("ブリーチ");
-        if (dyed) history.add("カラー");
-        if (perm) history.add("パーマ");
-        if (straight) history.add("縮毛矯正");
+        List<String> history = treatmentHistory.stream()
+                .map(this::historyDescription)
+                .toList();
         long condition = jdbc.queryForObject("""
-                insert into hair_conditions(counseling_id, hair_thickness, curl_type, damage_level, treatment_history, notes)
-                values(?, ?, ?, ?, ?, ?) returning hair_condition_id""", Long.class,
-                counseling, str(b, "th"), str(b, "cu"), dmg, String.join(",", history), str(b, "note"));
+                insert into hair_conditions(counseling_id, hair_thickness, curl_type, damage_level, treatment_history, notes, photo_uri)
+                values(?, ?, ?, ?, ?, ?, ?) returning hair_condition_id""", Long.class,
+                counseling, str(b, "th"), str(b, "cu"), dmg, String.join("\n", history), str(b, "note"), photo);
+        if (!color) {
+            Map<String, Object> result = Map.of(
+                    "type", "hair",
+                    "th", str(b, "th"),
+                    "cu", str(b, "cu"),
+                    "dm", dmg,
+                    "note", str(b, "note"),
+                    "photoProvided", photo != null,
+                    "history", treatmentHistory);
+            jdbc.update("""
+                    insert into hair_analysis_results(hair_condition_id, estimated_damage_level, estimated_curl_type, analysis_result, model_version)
+                    values(?, ?, ?, ?::jsonb, 'rule-v1')""", condition, dmg, str(b, "cu"), json(result));
+            audit.log(u.userId(), "髪の状態分析を実行");
+            return result;
+        }
         jdbc.update("""
                 insert into hair_analysis_results(hair_condition_id, estimated_damage_level, estimated_curl_type, analysis_result, model_version)
                 values(?, ?, ?, ?::jsonb, 'rule-v1')""", condition, dmg, str(b, "cu"), json(Map.of("score", score)));
@@ -82,7 +128,16 @@ public class CounselingService {
         }
         roadmaps.createDraft(cid, u.profileId(), counseling, col, steps(col, level));
         audit.log(u.userId(), "AI分析を実行");
-        return Map.of("lv", level, "r", score);
+        return Map.of("type", "color", "lv", level, "r", score);
+    }
+
+    private boolean hasTreatment(List<Map<String, Object>> records, String type) {
+        return records.stream().anyMatch(record -> type.equals(record.get("type")));
+    }
+
+    private String historyDescription(Map<String, Object> record) {
+        return record.get("type") + "・" + record.get("date") + "・" + record.get("count") + "回"
+                + (record.get("notes") == null || record.get("notes").toString().isBlank() ? "" : "・" + record.get("notes"));
     }
 
     private List<Map<String, String>> steps(String col, String level) {
