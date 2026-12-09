@@ -30,6 +30,7 @@ import java.util.regex.Pattern;
 public class AiClient {
     private static final Logger LOG = LoggerFactory.getLogger(AiClient.class);
     private static final String TOOL = "report_hair_analysis";
+    private static final String COLOR_TOOL = "report_color_analysis";
     private static final Pattern DATA_URI = Pattern.compile("^data:(image/(?:jpeg|png|gif|webp));base64,([A-Za-z0-9+/=]+)$");
 
     private static final String PHOTO_SYSTEM = """
@@ -69,6 +70,44 @@ public class AiClient {
              "uncertainty":{"type":"array","items":{"type":"string"}},
              "roadmap":{"type":"array","items":{"type":"object","properties":{"w":{"type":"string"},"t":{"type":"string"},"e":{"type":"string"},"n":{"type":"string"}},"required":["w","t","e","n"]}}
             },"required":["rank","rankLabel","score","summary","explanation","bleach","colors","care","cautions","uncertainty","roadmap"]}
+            """;
+
+    private static final String COLOR_SYSTEM = """
+            あなたは美容室のカウンセリングを支援するヘアカラーアナリストです。
+            美容師が入力した希望色・現在の髪色・髪質・施術履歴から、希望のカラーが実現できる可能かを分析し、
+            report_color_analysis で構造化した結果を報告します。
+            結果は美容師の判断を補助する参考情報であり、施術の安全性を保証せず、最終判断は美容師が行います。
+            ブリーチ回数は保守的に見積もり、ダメージ、最近のブリーチ、縮毛矯正・パーマの履歴を考慮します。
+            feasibility は A/B/C とし、A は実現しやすい、B は条件付き、C は段階的な施術が必要です。
+            日本語で、お客様にも説明できる表現にします。
+            """;
+
+    private static final String COLOR_SCHEMA = """
+            {"type":"object","properties":{
+             "feasibility":{"type":"string","enum":["A","B","C"]},
+             "summary":{"type":"string"},
+             "explanation":{"type":"string"},
+             "bleachTimes":{"type":"integer","minimum":0,"maximum":4},
+             "sessions":{"type":"integer","minimum":1,"maximum":6},
+             "totalWeeks":{"type":"integer","minimum":0,"maximum":52},
+             "expectedHex":{"type":"string","pattern":"^#[0-9a-fA-F]{6}$"},
+             "expectedTone":{"type":"string"},
+             "damageImpact":{"type":"object","properties":{
+              "level":{"type":"string","enum":["low","medium","high"]},"note":{"type":"string"}
+             }},"maintenance":{"type":"string"},
+             "process":{"type":"array","items":{"type":"object","properties":{
+              "title":{"type":"string"},"detail":{"type":"string"},"afterWeeks":{"type":"integer","minimum":0,"maximum":26}
+             },"required":["title","detail","afterWeeks"]}},
+             "alternatives":{"type":"array","items":{"type":"object","properties":{
+              "name":{"type":"string"},"hex":{"type":"string","pattern":"^#[0-9a-fA-F]{6}$"},"reason":{"type":"string"}
+             },"required":["name","hex","reason"]}},
+             "cautions":{"type":"array","items":{"type":"string"}},
+             "care":{"type":"array","items":{"type":"string"}},
+             "uncertainty":{"type":"array","items":{"type":"string"}},
+             "roadmap":{"type":"array","items":{"type":"object","properties":{
+              "w":{"type":"string"},"t":{"type":"string"},"e":{"type":"string"},"n":{"type":"string"}
+             },"required":["w","t","e","n"]}}
+            },"required":["feasibility","summary","explanation","bleachTimes","sessions","totalWeeks","expectedHex","expectedTone","damageImpact","maintenance","process","alternatives","cautions","care","uncertainty","roadmap"]}
             """;
 
     private final ObjectMapper om;
@@ -136,6 +175,25 @@ public class AiClient {
             throw new ApiException(HttpStatus.BAD_GATEWAY, "AIの分析結果を解釈できませんでした");
         }
         throw new ApiException(HttpStatus.BAD_GATEWAY, "AIの分析結果を解釈できませんでした");
+    }
+
+    /** カラー施術の実現可能性を構造化した分析結果として受け取る。 */
+    public Map<String, Object> analyzeColor(String userText) {
+        try {
+            Map<String, Object> msg = Map.of("role", "user", "content", userText);
+            Map<String, Object> tool = Map.of("name", COLOR_TOOL, "description", "希望カラーの実現可能性と施術計画を報告する", "input_schema", om.readTree(COLOR_SCHEMA));
+            JsonNode res = call(Map.of("model", model, "max_tokens", 3000, "system", COLOR_SYSTEM, "messages", List.of(msg),
+                    "tools", List.of(tool), "tool_choice", Map.of("type", "tool", "name", COLOR_TOOL)));
+            for (JsonNode block : res.path("content")) {
+                if ("tool_use".equals(block.path("type").asText())) {
+                    return om.convertValue(block.path("input"), new TypeReference<Map<String, Object>>() {
+                    });
+                }
+            }
+        } catch (IOException e) {
+            throw new ApiException(HttpStatus.BAD_GATEWAY, "AIのカラー分析結果を解釈できませんでした");
+        }
+        throw new ApiException(HttpStatus.BAD_GATEWAY, "AIのカラー分析結果を解釈できませんでした");
     }
 
     private JsonNode call(Map<String, Object> body) {

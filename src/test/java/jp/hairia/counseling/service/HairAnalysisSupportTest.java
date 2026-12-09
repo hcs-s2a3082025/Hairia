@@ -7,8 +7,33 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 class HairAnalysisSupportTest {
+    @Test
+    void parsesColorAnalysisInput() {
+        Map<String, Object> input = Map.of(
+                "name", "ミルクティー",
+                "hex", "#C9AD98",
+                "style", "ボブ",
+                "goal", "ツヤを出したい",
+                "current", "暗めの茶",
+                "th", "普通",
+                "cu", "直毛",
+                "dm", 3,
+                "hairRank", "C",
+                "hairBleachMax", 1);
+
+        ColorInput parsed = ColorAnalysisSupport.parse(input);
+
+        assertEquals("ミルクティー", parsed.name());
+        assertEquals("#c9ad98", parsed.hex());
+        assertEquals("暗めの茶", parsed.current());
+        assertEquals("C", parsed.hairRank());
+        assertEquals(1, parsed.hairBleachMax());
+        assertNotNull(parsed.hair());
+    }
+
     @Test
     void parsesTreatmentHistoryTypesFromDatabase() {
         Map<String, Object> input = Map.of(
