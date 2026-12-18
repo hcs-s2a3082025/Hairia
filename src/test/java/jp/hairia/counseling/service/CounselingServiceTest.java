@@ -98,9 +98,10 @@ class CounselingServiceTest {
 
     @Test
     void analyze_hair_withoutAndWithPhotoAndHistories() {
-        List> historyRows = List.of(
+        List<Map<String, Object>> historyRows = List.of(
                 Map.of("type", "BLEACH", "date", "2026-01-01", "count", 1, "notes", "全体"),
-                Map.of("type", "PERM", "date", "2026-02-01", "count", 2, "notes", "")
+                Map.of("type", "PERM", "date", "2026-02-01", "count", 2, "notes", ""),
+                historyWithNullNotes()
         );
         when(histories.forAnalysis(10L)).thenReturn(historyRows);
         when(jdbc.queryForObject(startsWith("insert into counselings"), eq(Long.class), eq(10L), eq(20L), eq("HAIR")))
@@ -117,6 +118,7 @@ class CounselingServiceTest {
         reqNoPhoto.put("dm", 2);
         reqNoPhoto.put("note", "メモ");
         reqNoPhoto.put("histories", List.of());
+        reqNoPhoto.put("photo", 42);
 
         Map<String, Object> res1 = service.analyze(hairdresser, reqNoPhoto);
         assertEquals("hair", res1.get("type"));
@@ -134,18 +136,27 @@ class CounselingServiceTest {
         verify(audit, times(2)).log(200L, "髪の状態分析を実行");
     }
 
+    private static Map<String, Object> historyWithNullNotes() {
+        Map<String, Object> history = new HashMap<>();
+        history.put("type", "CUT");
+        history.put("date", "2026-03-01");
+        history.put("count", 1);
+        history.put("notes", null);
+        return history;
+    }
+
     @Test
     void analyze_color_levelA_levelB_and_levelCWithHexAndCautions() {
         when(jdbc.queryForObject(startsWith("select count(*) from counselings"), eq(Integer.class), eq(10L)))
                 .thenReturn(1);
         when(jdbc.queryForObject(startsWith("insert into counselings"), eq(Long.class), eq(10L), eq(20L), eq("COLOR")))
-                .thenReturn(301L, 302L, 303L);
+                .thenReturn(301L, 302L, 303L, 304L);
         when(jdbc.queryForObject(startsWith("insert into hair_conditions"),
                 eq(Long.class), anyLong(), any(), any(), anyInt(), anyString(), any(), isNull()))
-                .thenReturn(401L, 402L, 403L);
+                .thenReturn(401L, 402L, 403L, 404L);
         when(jdbc.queryForObject(startsWith("insert into desired_colors"),
                 eq(Long.class), anyLong(), anyString(), anyBoolean(), any()))
-                .thenReturn(501L, 502L, 503L);
+                .thenReturn(501L, 502L, 503L, 504L);
 
         // レベル A（score < 2.2）: ナチュラルブラウン (0.0) + dmg=1 -> 0.0
         when(histories.forAnalysis(10L)).thenReturn(List.of());
@@ -158,6 +169,13 @@ class CounselingServiceTest {
                 "customerId", 10L, "type", "color", "col", "アッシュブラウン", "dm", 3, "st", "ミディアム"));
         assertEquals("B", resB.get("lv"));
 
+        when(histories.forAnalysis(10L)).thenReturn(List.of(
+                Map.of("type", "PERM", "date", "2026-03-01", "count", 1, "notes", "パーマ")
+        ));
+        Map<String, Object> resWithPerm = service.analyze(hairdresser, Map.of(
+                "customerId", 10L, "type", "color", "col", "アッシュブラウン", "dm", 4));
+        assertEquals("B", resWithPerm.get("lv"));
+
         // レベル C（score >= 3.6）+ 16進カラー小文字 + BLEACH ありで cautions 分岐を通す
         when(histories.forAnalysis(10L)).thenReturn(List.of(
                 Map.of("type", "BLEACH", "date", "2026-03-01", "count", 1, "notes", "ブリーチ")
@@ -165,8 +183,8 @@ class CounselingServiceTest {
         Map<String, Object> resC = service.analyze(hairdresser, Map.of(
                 "customerId", 10L, "type", "color", "col", "#c9ad98", "dm", 4, "st", "ロング"));
         assertEquals("C", resC.get("lv"));
-        verify(roadmaps, times(3)).createDraft(eq(10L), eq(20L), anyLong(), anyString(), anyList());
-        verify(audit, times(3)).log(200L, "AI分析を実行");
+        verify(roadmaps, times(4)).createDraft(eq(10L), eq(20L), anyLong(), anyString(), anyList());
+        verify(audit, times(4)).log(200L, "AI分析を実行");
     }
 
     @Test

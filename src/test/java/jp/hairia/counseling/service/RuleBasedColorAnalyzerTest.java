@@ -124,6 +124,10 @@ class RuleBasedColorAnalyzerTest {
                 hair(2, 0, false, false), null, null);
         assertNotNull(RuleBasedColorAnalyzer.analyze(mid2, TODAY).get("expectedHex"));
 
+        ColorInput mid3 = new ColorInput("カスタム中3", "#b0b0b0", "", "", "不明",
+                hair(2, 0, false, false), null, null);
+        assertEquals(2, RuleBasedColorAnalyzer.analyze(mid3, TODAY).get("bleachTimes"));
+
         ColorInput dark = new ColorInput("カスタム暗", "#404040", "", "", "不明",
                 hair(2, 0, false, false), null, null);
         assertEquals(0, RuleBasedColorAnalyzer.analyze(dark, TODAY).get("bleachTimes"));

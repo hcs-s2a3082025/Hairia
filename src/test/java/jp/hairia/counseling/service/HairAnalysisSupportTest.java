@@ -16,7 +16,7 @@ class HairAnalysisSupportTest {
 
     @Test
     void parse_validValuesAndAllTreatmentMappingsAndLimits() {
-        List> items = List.of(
+        List<Map<String, Object>> items = List.of(
                 Map.of("type", "CUT", "date", "2026-01-10", "count", 2),
                 Map.of("type", "COLOR", "date", "2026-02-11", "count", 0), // 1 にクランプ
                 Map.of("type", "BLEACH", "date", "2026-03-12", "count", 150), // 100 にクランプ
@@ -68,8 +68,8 @@ class HairAnalysisSupportTest {
 
     @Test
     void parse_fallbackDefaultsAndMax20HistoryEntries() {
-        List> twentyFive = IntStream.range(0, 25)
-                .mapToObj(i -> Map.<String, Object>of("type", "CUT", "count", 1))
+        List<Object> twentyFive = IntStream.range(0, 25)
+                .mapToObj(i -> i == 0 ? "not-a-map" : Map.<String, Object>of("type", "CUT", "count", 1))
                 .toList();
 
         Map<String, Object> b = new HashMap<>();
@@ -123,7 +123,7 @@ class HairAnalysisSupportTest {
         LocalDate today = LocalDate.of(2026, 12, 15);
         HairInput in = HairAnalysisSupport.parse(Map.of("photoText", "観察", "th", "普通", "cu", "直毛", "dm", 2));
 
-        List> manyColors = IntStream.range(0, 10)
+        List<Map<String, Object>> manyColors = IntStream.range(0, 10)
                 .mapToObj(i -> {
                     Map<String, Object> c = new HashMap<>();
                     c.put("name", "カラー" + i + "_" + "あ".repeat(50));
@@ -134,7 +134,7 @@ class HairAnalysisSupportTest {
                 })
                 .toList();
 
-        List> manyRoadmap = IntStream.range(0, 8)
+        List<? extends Map<String, ?>> manyRoadmap = IntStream.range(0, 8)
                 .mapToObj(i -> Map.of(
                         "w", "第" + i + "週",
                         "t", "工程" + i,
@@ -150,7 +150,7 @@ class HairAnalysisSupportTest {
         ai.put("explanation", "説" + "明".repeat(2600));
         ai.put("bleach", Map.of("maxTimes", 10, "intervalWeeks", 20, "note", "ブリーチ注記"));
         ai.put("colors", manyColors);
-        ai.put("care", List.of("ケア1", "", "ケア2"));
+        ai.put("care", List.of("ケア1", "", "ケア2", "ケア3", "ケア4", "ケア5", "ケア6", "ケア7", "ケア8", "ケア9"));
         ai.put("cautions", List.of("注意1"));
         ai.put("uncertainty", List.of("不確実1"));
         ai.put("roadmap", manyRoadmap);
@@ -172,13 +172,16 @@ class HairAnalysisSupportTest {
         assertEquals("ブリーチ注記", bleach.get("note"));
 
         @SuppressWarnings("unchecked")
-        List> mergedColors = (List>) out.get("colors");
+        List<Map<String, Object>> mergedColors = (List<Map<String, Object>>) out.get("colors");
         assertEquals(8, mergedColors.size());
         assertEquals(40, mergedColors.get(0).get("name").toString().length());
 
         @SuppressWarnings("unchecked")
-        List> mergedRoadmap = (List>) out.get("roadmap");
+        List<Map<String, Object>> mergedRoadmap = (List<Map<String, Object>>) out.get("roadmap");
         assertEquals(6, mergedRoadmap.size());
+        @SuppressWarnings("unchecked")
+        List<String> mergedCare = (List<String>) out.get("care");
+        assertEquals(8, mergedCare.size());
     }
 
     @Test
@@ -202,7 +205,11 @@ class HairAnalysisSupportTest {
                 Map.of("name", "", "level", "easy"),
                 Map.of("name", "色名", "level", "invalid-level")
         ));
-        ai.put("roadmap", List.of(Map.of("w", "1週目", "t", "1件だけだと採用されない", "e", "", "n", "")));
+        ai.put("roadmap", List.of(
+                "not-a-map",
+                Map.of("w", "空", "t", "", "e", "", "n", ""),
+                Map.of("w", "1週目", "t", "1件だけだと採用されない", "e", "", "n", "")
+        ));
 
         Map<String, Object> out = HairAnalysisSupport.merge(ai, in, "claude-test", today);
 
@@ -217,6 +224,23 @@ class HairAnalysisSupportTest {
         assertEquals(0, bleach.get("intervalWeeks"));
 
         assertEquals(baseline.get("colors"), out.get("colors"));
+        assertEquals(baseline.get("roadmap"), out.get("roadmap"));
+    }
+
+    @Test
+    void merge_nonNumericOptionalValuesAndNonListRoadmapKeepFallbacks() {
+        LocalDate today = LocalDate.of(2026, 12, 15);
+        HairInput in = HairAnalysisSupport.parse(Map.of("photoText", "", "th", "普通", "cu", "直毛", "dm", 3));
+        Map<String, Object> baseline = RuleBasedHairAnalyzer.analyze(in, today);
+        Map<String, Object> ai = new HashMap<>();
+        ai.put("rank", 123);
+        ai.put("bleach", Map.of("maxTimes", "unknown", "intervalWeeks", "unknown"));
+        ai.put("roadmap", "not-a-list");
+
+        Map<String, Object> out = HairAnalysisSupport.merge(ai, in, "claude-test", today);
+
+        assertEquals(baseline.get("rank"), out.get("rank"));
+        assertEquals(baseline.get("bleach"), out.get("bleach"));
         assertEquals(baseline.get("roadmap"), out.get("roadmap"));
     }
 }

@@ -124,15 +124,13 @@ public class CounselingService {
         jdbc.update("""
                 insert into hair_analysis_results(hair_condition_id, estimated_damage_level, estimated_curl_type, analysis_result, model_version)
                 values(?, ?, ?, ?::jsonb, 'rule-v1')""", condition, dmg, str(b, "cu"), json(Map.of("score", score)));
-        if (color) {
-            long desired = jdbc.queryForObject("""
-                    insert into desired_colors(counseling_id, color_name, bleaching_preference, notes)
-                    values(?, ?, ?, ?) returning desired_color_id""", Long.class, counseling, col, "C".equals(level), str(b, "st"));
-            jdbc.update("""
-                    insert into color_analysis_results(desired_color_id, feasibility, estimated_sessions, analysis_result, cautions, model_version)
-                    values(?, ?, ?, ?::jsonb, ?, 'rule-v1')""", desired, level, "C".equals(level) ? 2 : 1, json(Map.of("score", score)),
-                    (bleach || dmg >= 4) ? "ブリーチ履歴またはダメージが強いため、髪への負担に注意" : null);
-        }
+        long desired = jdbc.queryForObject("""
+                insert into desired_colors(counseling_id, color_name, bleaching_preference, notes)
+                values(?, ?, ?, ?) returning desired_color_id""", Long.class, counseling, col, "C".equals(level), str(b, "st"));
+        jdbc.update("""
+                insert into color_analysis_results(desired_color_id, feasibility, estimated_sessions, analysis_result, cautions, model_version)
+                values(?, ?, ?, ?::jsonb, ?, 'rule-v1')""", desired, level, "C".equals(level) ? 2 : 1, json(Map.of("score", score)),
+                (bleach || dmg >= 4) ? "ブリーチ履歴またはダメージが強いため、髪への負担に注意" : null);
         roadmaps.createDraft(cid, u.profileId(), counseling, col, steps(col, level));
         audit.log(u.userId(), "AI分析を実行");
         return Map.of("type", "color", "lv", level, "r", score);
@@ -143,7 +141,7 @@ public class CounselingService {
     }
 
     static boolean isSupportedColor(String color) {
-        return COLOR_LEVEL.containsKey(color) || color != null && color.matches("#[0-9a-fA-F]{6}");
+        return color != null && (COLOR_LEVEL.containsKey(color) || color.matches("#[0-9a-fA-F]{6}"));
     }
 
     static double colorLevel(String color) {

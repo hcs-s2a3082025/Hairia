@@ -65,7 +65,7 @@ class ChatServiceTest {
 
     @Test
     void messages_forHairdresserAndCustomer() {
-        List> expected = List.of(Map.of("id", 1L, "t", "こんにちは"));
+        List<Map<String, Object>> expected = List.of(Map.of("id", 1L, "t", "こんにちは"));
         when(jdbc.queryForList(contains("where l.hairdresser_id = ? and l.link_status = 'ACTIVE'"), eq(20L)))
                 .thenReturn(expected);
         when(jdbc.queryForList(contains("where l.customer_id = ? and l.link_status = 'ACTIVE'"), eq(30L)))

@@ -1,5 +1,6 @@
 package jp.hairia.counseling.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import jp.hairia.common.exception.ApiException;
@@ -146,7 +147,7 @@ class AiClientTest {
 
         server.stop(0);
         baseUrl = startServer(200, """
-                {"content": []}
+                {"content": [{"type": "text", "text": "No structured result"}]}
                 """);
         AiClient noToolClient = new AiClient(om, "test-key", "claude-test", baseUrl);
         ApiException ex = assertThrows(ApiException.class, () -> noToolClient.analyzeColor("アッシュにしたい"));
@@ -173,9 +174,9 @@ class AiClientTest {
     void analyze_whenObjectMapperReadTreeThrowsIOException_throwsBadGateway() throws IOException {
         ObjectMapper throwingMapper = new ObjectMapper() {
             @Override
-            public com.fasterxml.jackson.databind.JsonNode readTree(String content) throws IOException {
+            public com.fasterxml.jackson.databind.JsonNode readTree(String content) throws JsonProcessingException {
                 if (content != null && content.contains("\"maxTimes\"")) {
-                    throw new IOException("schema parse error");
+                    throw new JsonProcessingException("schema parse error") {};
                 }
                 return super.readTree(content);
             }
@@ -186,9 +187,9 @@ class AiClientTest {
 
         ObjectMapper throwingColorMapper = new ObjectMapper() {
             @Override
-            public com.fasterxml.jackson.databind.JsonNode readTree(String content) throws IOException {
+            public com.fasterxml.jackson.databind.JsonNode readTree(String content) throws JsonProcessingException {
                 if (content != null && content.contains("\"feasibility\"")) {
-                    throw new IOException("color schema parse error");
+                    throw new JsonProcessingException("color schema parse error") {};
                 }
                 return super.readTree(content);
             }

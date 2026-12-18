@@ -129,7 +129,7 @@ class ColorAnalysisSupportTest {
         LocalDate today = LocalDate.of(2026, 12, 15);
         ColorInput in = sampleColorInput("#AABBCC", "ボブ", "ツヤ", "B", 2);
 
-        List> manyProcess = IntStream.range(0, 10)
+        List<Map<String, Object>> manyProcess = IntStream.range(0, 10)
                 .mapToObj(i -> {
                     Map<String, Object> step = new HashMap<>();
                     step.put("title", "工程" + i + "_" + "あ".repeat(90));
@@ -139,7 +139,7 @@ class ColorAnalysisSupportTest {
                 })
                 .toList();
 
-        List> manyAlts = IntStream.range(0, 6)
+        List<Map<String, Object>> manyAlts = IntStream.range(0, 6)
                 .mapToObj(i -> Map.<String, Object>of(
                         "name", "代替色" + i + "_" + "い".repeat(50),
                         "hex", "#123456",
@@ -147,7 +147,7 @@ class ColorAnalysisSupportTest {
                 ))
                 .toList();
 
-        List> manyRoadmap = IntStream.range(0, 8)
+        List<? extends Map<String, ?>> manyRoadmap = IntStream.range(0, 8)
                 .mapToObj(i -> Map.of(
                         "w", "第" + i + "週",
                         "t", "施策" + i,
@@ -169,7 +169,7 @@ class ColorAnalysisSupportTest {
         ai.put("damageImpact", Map.of("level", "high", "note", "ダメージ注記"));
         ai.put("process", manyProcess);
         ai.put("alternatives", manyAlts);
-        ai.put("cautions", List.of("注意1", "", "注意2"));
+        ai.put("cautions", List.of("注意1", "", "注意2", "注意3", "注意4", "注意5", "注意6", "注意7", "注意8", "注意9"));
         ai.put("care", List.of("ケア1"));
         ai.put("uncertainty", List.of("不確実1"));
         ai.put("roadmap", manyRoadmap);
@@ -187,18 +187,21 @@ class ColorAnalysisSupportTest {
         assertEquals("claude-test", out.get("model"));
 
         @SuppressWarnings("unchecked")
-        List> mergedProcess = (List>) out.get("process");
+        List<Map<String, Object>> mergedProcess = (List<Map<String, Object>>) out.get("process");
         assertEquals(8, mergedProcess.size());
         assertEquals(0, mergedProcess.get(2).get("afterWeeks"));
 
         @SuppressWarnings("unchecked")
-        List> mergedAlts = (List>) out.get("alternatives");
+        List<Map<String, Object>> mergedAlts = (List<Map<String, Object>>) out.get("alternatives");
         assertEquals(4, mergedAlts.size());
         assertEquals(40, mergedAlts.get(0).get("name").toString().length());
 
         @SuppressWarnings("unchecked")
-        List> mergedRoadmap = (List>) out.get("roadmap");
+        List<Map<String, Object>> mergedRoadmap = (List<Map<String, Object>>) out.get("roadmap");
         assertEquals(6, mergedRoadmap.size());
+        @SuppressWarnings("unchecked")
+        List<String> mergedCautions = (List<String>) out.get("cautions");
+        assertEquals(8, mergedCautions.size());
     }
 
     @Test
@@ -216,9 +219,9 @@ class ColorAnalysisSupportTest {
         ai.put("expectedHex", "invalid-hex");
         ai.put("damageImpact", Map.of("level", "invalid-level", "note", ""));
         ai.put("process", List.of("not-a-map", Map.of("title", "")));
-        ai.put("alternatives", List.of(Map.of("name", "", "hex", "#112233"), Map.of("name", "色", "hex", "bad")));
+        ai.put("alternatives", List.of("not-a-map", Map.of("name", "", "hex", "#112233"), Map.of("name", "色", "hex", "bad")));
         ai.put("cautions", "not-a-list");
-        ai.put("roadmap", List.of(Map.of("w", "1週目", "t", "1件だけだと2未満で採用されない", "e", "", "n", "")));
+        ai.put("roadmap", "not-a-list");
 
         Map<String, Object> out = ColorAnalysisSupport.merge(ai, in, "claude-test", today);
 
@@ -246,6 +249,8 @@ class ColorAnalysisSupportTest {
         Map<String, Object> ai = new HashMap<>();
         ai.put("damageImpact", damageMap);
         ai.put("roadmap", List.of(
+                "not-a-map",
+                Map.of("w", "空", "t", "", "e", "", "n", ""),
                 Map.of("w", "1週目", "t", "ステップ1", "e", "効果1", "n", "注意1"),
                 Map.of("w", "2週目", "t", "ステップ2", "e", "効果2", "n", "注意2")
         ));
@@ -257,7 +262,7 @@ class ColorAnalysisSupportTest {
         assertEquals("low", mergedImpact.get("level"));
 
         @SuppressWarnings("unchecked")
-        List> mergedRoadmap = (List>) out.get("roadmap");
+        List<Map<String, Object>> mergedRoadmap = (List<Map<String, Object>>) out.get("roadmap");
         assertEquals(2, mergedRoadmap.size());
     }
 }

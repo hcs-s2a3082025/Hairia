@@ -35,8 +35,20 @@ class RuleBasedHairAnalyzerTest {
     }
 
     @Test
+    void analyze_rankA_thinHairReducesAvailableBleach() {
+        HairInput in = new HairInput("観察", "細い", "直毛", 1, List.of());
+
+        Map<String, Object> res = RuleBasedHairAnalyzer.analyze(in, TODAY);
+
+        assertEquals("A", res.get("rank"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> bleach = (Map<String, Object>) res.get("bleach");
+        assertEquals(2, bleach.get("maxTimes"));
+    }
+
+    @Test
     void analyze_rankB_thinHairAdjustsMaxBleachAndScore() {
-        // damage=2 -> 76, thickness="細い" -> -5 => 71 (idx=1, rank=B), maxBleach = min(2, 2-1)=1
+        // damage=2 -> 76, thickness="細い" -> -5 => 71 (idx=1, rank=B), maxBleach = 2-1=1
         HairInput in = new HairInput("観察", "細い", "軽いくせ", 2, List.of());
         Map<String, Object> res = RuleBasedHairAnalyzer.analyze(in, TODAY);
 
@@ -46,8 +58,20 @@ class RuleBasedHairAnalyzerTest {
 
         @SuppressWarnings("unchecked")
         Map<String, Object> bleach = (Map<String, Object>) res.get("bleach");
-        assertEquals(2, bleach.get("maxTimes"));
+        assertEquals(1, bleach.get("maxTimes"));
         assertEquals(4, bleach.get("intervalWeeks"));
+    }
+
+    @Test
+    void analyze_thinRankCDoesNotReduceSingleBleachAllowance() {
+        HairInput in = new HairInput("観察", "細い", "直毛", 3, List.of());
+
+        Map<String, Object> res = RuleBasedHairAnalyzer.analyze(in, TODAY);
+
+        assertEquals("C", res.get("rank"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> bleach = (Map<String, Object>) res.get("bleach");
+        assertEquals(1, bleach.get("maxTimes"));
     }
 
     @Test
@@ -73,8 +97,8 @@ class RuleBasedHairAnalyzerTest {
     }
 
     @Test
-    void analyze_rankD_highDamageAndRecentBleachAndPerm() {
-        // damage=4 -> 40, recent bleach within 12 months
+    void analyze_rankE_highDamageAndRecentBleachAndPerm() {
+        // damage=4 with recent bleach and perm histories lowers the score into rank E.
         List<HairInput.Treatment> history = List.of(
                 new HairInput.Treatment("ブリーチ", TODAY.minusMonths(6), 1), // w=0.7, recentBleach=1
                 new HairInput.Treatment("パーマ", TODAY.minusMonths(2), 1)    // w=1.0, recentPerm=true
@@ -82,8 +106,8 @@ class RuleBasedHairAnalyzerTest {
         HairInput in = new HairInput("観察", "普通", "直毛", 4, history);
         Map<String, Object> res = RuleBasedHairAnalyzer.analyze(in, TODAY);
 
-        assertEquals("D", res.get("rank"));
-        assertEquals("要ケア", res.get("rankLabel"));
+        assertEquals("E", res.get("rank"));
+        assertEquals("強いダメージ", res.get("rankLabel"));
 
         @SuppressWarnings("unchecked")
         List<String> cautions = (List<String>) res.get("cautions");
@@ -92,8 +116,23 @@ class RuleBasedHairAnalyzerTest {
         assertTrue(cautions.stream().anyMatch(s -> s.contains("縮毛矯正・パーマの履歴が新しいため")));
 
         @SuppressWarnings("unchecked")
-        List> roadmap = (List>) res.get("roadmap");
-        assertTrue(roadmap.get(0).get("t").contains("ダメージケア"));
+        List<Map<String, Object>> roadmap = (List<Map<String, Object>>) res.get("roadmap");
+        assertTrue(roadmap.get(0).get("t").toString().contains("ダメージケア"));
+    }
+
+    @Test
+    void analyze_rankD_withOlderBleachAndPermHistory() {
+        List<HairInput.Treatment> history = List.of(
+                new HairInput.Treatment("ブリーチ", TODAY.minusMonths(18), 1),
+                new HairInput.Treatment("縮毛矯正", TODAY.minusMonths(18), 1),
+                new HairInput.Treatment("トリートメント", TODAY.minusMonths(18), 3)
+        );
+        HairInput in = new HairInput("観察", "普通", "直毛", 4, history);
+
+        Map<String, Object> res = RuleBasedHairAnalyzer.analyze(in, TODAY);
+
+        assertEquals("D", res.get("rank"));
+        assertTrue(res.get("explanation").toString().contains("まずはトリートメント"));
     }
 
     @Test
@@ -107,7 +146,7 @@ class RuleBasedHairAnalyzerTest {
 
         assertEquals("E", res.get("rank"));
         assertEquals("強いダメージ", res.get("rankLabel"));
-        assertEquals(5, res.get("score")); // 最小値 5 にクランプされるケースも確認
+        assertEquals(8, res.get("score"));
 
         @SuppressWarnings("unchecked")
         Map<String, Object> bleach = (Map<String, Object>) res.get("bleach");

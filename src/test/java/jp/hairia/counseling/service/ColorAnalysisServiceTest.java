@@ -134,6 +134,23 @@ class ColorAnalysisServiceTest {
     }
 
     @Test
+    void analyze_aiEnabledWithNoBleachDoesNotRequireBleaching() {
+        when(jdbc.queryForObject("select consent_ai from customers where customer_id = ?", Boolean.class, 10L))
+                .thenReturn(true);
+        when(ai.enabled()).thenReturn(true);
+        when(ai.model()).thenReturn("claude-test");
+        when(ai.analyzeColor(anyString())).thenReturn(Map.of(
+                "feasibility", "A",
+                "sessions", 1,
+                "bleachTimes", 0,
+                "cautions", List.of(),
+                "roadmap", List.of()));
+        stubPersistIds(106L, 206L);
+
+        assertEquals("A", service.analyze(hairdresser, sampleRequest("goal", "style", 1)).get("feasibility"));
+    }
+
+    @Test
     void analyze_aiEnabledAndConsented_whenAiThrowsApiException_fallsBackToRuleBased() {
         when(jdbc.queryForObject("select consent_ai from customers where customer_id = ?", Boolean.class, 10L))
                 .thenReturn(true);

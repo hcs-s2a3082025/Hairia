@@ -81,9 +81,9 @@ class ChartServiceTest {
 
     @Test
     void create_emptyMenuDefaultsToColor_andCustomMenuUsed() {
-        when(jdbc.queryForObject(startsWith("insert into charts"), eq(Long.class), eq(20L), eq(1L), eq("カラー")))
+        when(jdbc.queryForObject(startsWith("insert into charts"), eq(Long.class), eq(1L), eq(20L), eq("カラー")))
                 .thenReturn(501L);
-        when(jdbc.queryForObject(startsWith("insert into charts"), eq(Long.class), eq(20L), eq(1L), eq("カット")))
+        when(jdbc.queryForObject(startsWith("insert into charts"), eq(Long.class), eq(1L), eq(20L), eq("カット")))
                 .thenReturn(502L);
 
         Map<String, Object> r1 = chartService.create(hairdresserUser, Map.of("customerId", 1, "menu", "", "plan", "p1"));
@@ -105,7 +105,8 @@ class ChartServiceTest {
         row.put("plan", plan);
         row.put("act", act);
         row.put("dr", dr);
-        when(jdbc.queryForList(startsWith("select c.chart_id"), eq(chartId), eq(actor.profileId())))
+        long profileId = actor.profileId();
+        when(jdbc.queryForList(startsWith("select c.chart_id"), eq(chartId), eq(profileId)))
                 .thenReturn(List.of(row));
     }
 
@@ -121,7 +122,7 @@ class ChartServiceTest {
 
         chartService.update(hairdresserUser, 1L, body);
 
-        verify(jdbc).update(startsWith("update treatment_histories"), eq("oldPlan"), eq("oldAct"), eq("oldDr"), eq(1L));
+        verify(jdbc).update(startsWith("update treatment_histories"), eq("newPlan"), eq("oldAct"), eq("oldDr"), eq(1L));
         verify(jdbc).update(startsWith("update charts set internal_memo"), eq("内緒メモ"), eq(1L));
     }
 
@@ -218,7 +219,7 @@ class ChartServiceTest {
         chartService.share(salonUser, 10L);
 
         verify(profile).requireConsent(1L);
-        verify(jdbc).update(startsWith("update charts set chart_status"), eq("SHARED"), eq(10L));
+        verify(jdbc).update("update charts set chart_status = 'SHARED' where chart_id = ?", 10L);
         verify(jdbc).update(startsWith("insert into chart_shares"), eq(10L), eq(100L), eq(1L));
         verify(audit).log(100L, "カルテを共有");
         verify(notify).toUser(99L, "CHART_SHARED", "カルテが共有されました", "");
@@ -241,7 +242,7 @@ class ChartServiceTest {
         when(jdbc.queryForList(contains("where stylist.salon_id = ?"), eq(10L)))
                 .thenReturn(Collections.emptyList());
 
-        List> res = chartService.list(salonUser);
+        List<Map<String, Object>> res = chartService.list(salonUser);
         assertTrue(res.isEmpty());
     }
 
@@ -261,7 +262,7 @@ class ChartServiceTest {
         when(jdbc.queryForList(contains("where t.chart_id in ("), any(Object[].class)))
                 .thenReturn(List.of(mix1));
 
-        List> salonRes = chartService.list(salonUser);
+        List<Map<String, Object>> salonRes = chartService.list(salonUser);
         assertEquals(List.of(mix1), salonRes.get(0).get("mix"));
         assertEquals(List.of(), salonRes.get(1).get("mix"));
 
@@ -278,7 +279,7 @@ class ChartServiceTest {
                 chartService.saveMixtures(hairdresserUser, 1L, List.of())).getStatus());
 
         stubOwn(1L, hairdresserUser, "DRAFT", "p", "a", "d");
-        List> thirteen = IntStream.range(0, 13)
+        List<Map<String, Object>> thirteen = IntStream.range(0, 13)
                 .mapToObj(i -> Map.<String, Object>of("pid", i))
                 .toList();
         assertEquals(HttpStatus.BAD_REQUEST, assertThrows(ApiException.class, () ->
